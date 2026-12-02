@@ -4,48 +4,52 @@ name: Build NOVA TOOLS APK
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches:
+      - main
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout source
         uses: actions/checkout@v4
 
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
 
       - name: Extract project ZIP
         run: |
-          ZIP=$(find . -maxdepth 1 -name '*.zip' -print -quit)
-          if [ -z "$ZIP" ]; then
-            echo "Project ZIP not found"
-            exit 1
-          fi
-          mkdir extracted
-          unzip -q "$ZIP" -d extracted
+          ZIP_FILE="$(find . -maxdepth 1 -type f -name '*.zip' -print -quit)"
+          test -n "$ZIP_FILE"
+          mkdir -p extracted
+          unzip -q "$ZIP_FILE" -d extracted
 
       - name: Build APK
         run: |
-          WRAPPER=$(find extracted -type f -name gradlew -print -quit)
-          if [ -z "$WRAPPER" ]; then
-            echo "Gradle wrapper not found in ZIP"
-            exit 1
+          SETTINGS_FILE="$(find extracted -name settings.gradle -type f -print -quit)"
+          if [ -z "$SETTINGS_FILE" ]; then
+            SETTINGS_FILE="$(find extracted -name settings.gradle.kts -type f -print -quit)"
           fi
-          ROOT=$(dirname "$WRAPPER")
-          cd "$ROOT"
-          chmod +x gradlew
-          ./gradlew assembleDebug
+          test -n "$SETTINGS_FILE"
+          PROJECT_DIR="$(dirname "$SETTINGS_FILE")"
+          cd "$PROJECT_DIR"
+          gradle assembleDebug
+          mkdir -p "$GITHUB_WORKSPACE/output"
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/output/NOVA-TOOLS-debug.apk"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: NOVA-TOOLS-debug-apk
-          path: extracted/**/build/outputs/apk/debug/*.apk
+          path: output/NOVA-TOOLS-debug.apk
           if-no-files-found: error
           
