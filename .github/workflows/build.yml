@@ -1,4 +1,3 @@
-
 name: Build NOVA TOOLS APK
 
 on:
@@ -26,48 +25,105 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Check and extract project ZIP
+      - name: Extract project ZIP
         run: |
+          set -e
           ZIP_FILE="./NOVA_TOOLS_FINAL.zip"
 
-          if [ ! -f "$ZIP_FILE" ]; then
-            echo "ERROR: NOVA_TOOLS_FINAL.zip not found!"
+          test -f "$ZIP_FILE" || {
+            echo "ERROR: Project ZIP not found"
             exit 1
-          fi
+          }
 
           mkdir -p extracted
           unzip -q "$ZIP_FILE" -d extracted
 
-          echo "ZIP extracted successfully."
-
-      - name: Find Android project
+      - name: Find and validate Android project
         run: |
-          SETTINGS_FILE="$(find extracted -name settings.gradle -type f -print -quit)"
+          set -e
 
-          if [ -z "$SETTINGS_FILE" ]; then
-            SETTINGS_FILE="$(find extracted -name settings.gradle.kts -type f -print -quit)"
-          fi
+          SETTINGS_FILE=$(find extracted \
+            \( -name settings.gradle -o -name settings.gradle.kts \) \
+            -type f -print -quit)
 
-          if [ -z "$SETTINGS_FILE" ]; then
-            echo "ERROR: Gradle settings file not found!"
-            find extracted -maxdepth 4 -type f
+          test -n "$SETTINGS_FILE" || {
+            echo "ERROR: Gradle settings not found"
             exit 1
-          fi
+          }
 
-          PROJECT_DIR="$(dirname "$SETTINGS_FILE")"
+          PROJECT_DIR=$(dirname "$SETTINGS_FILE")
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-          echo "Android project found: $PROJECT_DIR"
+          echo "Project directory: $PROJECT_DIR"
+
+          test -f "$PROJECT_DIR/app/src/main/assets/index.html" || {
+            echo "ERROR: index.html missing"
+            exit 1
+          }
+
+          MAIN_ACTIVITY=$(find "$PROJECT_DIR/app/src/main" \
+            -name MainActivity.java -type f -print -quit)
+
+          test -n "$MAIN_ACTIVITY" || {
+            echo "ERROR: MainActivity.java missing"
+            exit 1
+          }
+
+          echo "HTML and MainActivity found."
+
+          echo "Project files:"
+          find "$PROJECT_DIR/app/src/main" -maxdepth 4 -type f
 
       - name: Build APK
         run: |
+          set -e
           cd "$PROJECT_DIR"
-          gradle assembleDebug
+
+          gradle assembleDebug --stacktrace
+
+          APK="app/build/outputs/apk/debug/app-debug.apk"
+
+          test -f "$APK" || {
+            echo "ERROR: APK was not generated"
+            exit 1
+          }
 
           mkdir -p "$GITHUB_WORKSPACE/output"
 
-          cp app/build/outputs/apk/debug/app-debug.apk \
-            "$GITHUB_WORKSPACE/output/NOVA-TOOLS-debug.apk"
+          cp "$APK" "$GITHUB_WORKSPACE/output/NOVA-TOOLS-debug.apk"
+
+      - name: Verify APK contents
+        run: |
+          set -e
+
+          APK="$GITHUB_WORKSPACE/output/NOVA-TOOLS-debug.apk"
+
+          echo "APK size:"
+          ls -lh "$APK"
+
+          echo "Checking APK contents..."
+
+          unzip -Z1 "$APK" > apk_contents.txt
+
+          grep -Fxq "assets/index.html" apk_contents.txt || {
+            echo "ERROR: HTML is missing from APK"
+            exit 1
+          }
+
+          grep -Fxq "classes.dex" apk_contents.txt || {
+            echo "ERROR: Android classes are missing"
+            exit 1
+          }
+
+          grep -Fxq "AndroidManifest.xml" apk_contents.txt || {
+            echo "ERROR: Manifest is missing"
+            exit 1
+          }
+
+          echo "APK verification successful!"
+
+          echo "APK contents:"
+          cat apk_contents.txt
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
@@ -75,4 +131,3 @@ jobs:
           name: NOVA-TOOLS-debug-apk
           path: output/NOVA-TOOLS-debug.apk
           if-no-files-found: error
-          
